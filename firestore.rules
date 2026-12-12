@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 일기는 주인(로그인한 본인)만 보기·쓰기·지우기 가능
+    match /users/{uid}/entries/{date} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['text', 'mood', 'savedAt'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 5000
+        && request.resource.data.mood is string
+        && request.resource.data.mood.size() <= 8;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>행복셀러의 5년 일기</title>
+<style>
+:root{--ink:#2b2540;--sub:#6b6585;--accent:#ff7a59;--soft:#fff1ea;--line:#f0e3da;--bg:#fff9f4;--card:#fff}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Malgun Gothic","Apple SD Gothic Neo",sans-serif;color:var(--ink);background:var(--bg);line-height:1.6;word-break:keep-all}
+header{background:linear-gradient(120deg,#ff9a6b,#ff6f91);color:#fff;padding:18px 16px}
+header .in{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:10px}
+header h1{font-size:20px;margin:0;flex:1}
+header .who{font-size:13px;opacity:.95}
+button{font-family:inherit;font-size:16px;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:10px 14px}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700}
+button.ghost{background:transparent;border-color:rgba(255,255,255,.7);color:#fff;padding:6px 10px;font-size:13px}
+button:disabled{opacity:.5;cursor:default}
+main{max-width:760px;margin:0 auto;padding:16px}
+#login{text-align:center;padding:60px 16px}
+#login h2{font-size:26px;margin:0 0 8px}
+#login p{color:var(--sub);margin:0 0 24px}
+.nav{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin-bottom:12px}
+.nav input[type=date]{font-size:16px;padding:9px 10px;border-radius:12px;border:1px solid var(--line);font-family:inherit}
+.q{background:var(--soft);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin-bottom:16px}
+.q b{color:var(--accent);font-size:13px;display:block}
+.q span{font-size:18px;font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:14px}
+.card.now{border:2px solid var(--accent)}
+.card.locked{opacity:.55}
+.card h3{margin:0 0 8px;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+.card h3 small{color:var(--sub);font-weight:400}
+.moods{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.moods button{font-size:24px;padding:4px 8px;border-radius:999px;line-height:1.2}
+.moods button.on{background:var(--soft);border:2px solid var(--accent)}
+textarea{width:100%;min-height:92px;resize:vertical;border:1px solid var(--line);border-radius:12px;padding:10px;font:inherit;font-size:16px;color:var(--ink);background:#fffdfb}
+.act{display:flex;gap:8px;align-items:center;margin-top:8px}
+.act .msg{color:var(--sub);font-size:13px;margin-left:auto}
+.note{color:var(--sub);font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <h1>📖 행복셀러의 5년 일기</h1>
+  <span class="who" id="who"></span>
+  <button class="ghost" id="logout" hidden>로그아웃</button>
+</div></header>
+<main>
+  <section id="login" hidden>
+    <h2>오늘, 몇 줄만 적어 봐요</h2>
+    <p>1년 뒤 같은 날, 예전의 나를 다시 만나요.<br>내 일기는 나만 볼 수 있어요.</p>
+    <button class="primary" id="loginBtn">Google로 시작하기</button>
+    <p class="note" id="loginErr"></p>
+  </section>
+  <section id="app" hidden>
+    <div class="nav">
+      <button id="prev" aria-label="전날">◀</button>
+      <input type="date" id="picker">
+      <button id="next" aria-label="다음날">▶</button>
+      <button id="today">오늘</button>
+    </div>
+    <div class="q"><b>오늘의 질문</b><span id="question"></span></div>
+    <div id="rows"></div>
+  </section>
+  <p class="note" id="loading">불러오는 중…</p>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, onAuthStateChanged, signOut }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getFirestore, doc, collection, getDocs, setDoc, deleteDoc, query, where, documentId, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyDh-6D74mhkirW7-fWVAMWMbRJCFC73Dsg",
+  authDomain: "diary5-f60d4.firebaseapp.com",
+  projectId: "diary5-f60d4",
+  appId: "1:759127535832:web:6e28763a71a7a6091ba7ad"
+});
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const START_YEAR = 2026;            // 5년 일기의 첫 해
+const YEARS = 5;
+const MOODS = ["😄","😊","🥰","😐","😴","😢","😡","🤒"];
+const QUESTIONS = [
+  "오늘 가장 기분 좋았던 순간은?","오늘 먹은 것 중 제일 맛있던 건?","오늘 누구에게 고마웠나요?",
+  "오늘 새로 알게 된 것 하나는?","오늘 나를 웃게 한 것은?","오늘 힘들었던 일이 있었나요?",
+  "내일 꼭 해 보고 싶은 일은?","오늘 나에게 칭찬해 주고 싶은 점은?","오늘 만난 사람 중 기억에 남는 사람은?",
+  "오늘 하늘은 어땠나요?","오늘 가장 열심히 한 일은?","지금 가장 갖고 싶은 것은?",
+  "오늘 들은 말 중 기억에 남는 말은?","오늘 실수한 일이 있다면, 무엇을 배웠나요?","오늘 누구와 가장 오래 이야기했나요?",
+  "오늘 제일 신났던 일은?","1년 뒤의 나에게 한마디 해 준다면?","오늘 내가 도와준 사람이 있나요?",
+  "오늘 가장 재미있었던 놀이나 일은?","요즘 푹 빠져 있는 것은?","오늘 감사한 일 한 가지는?",
+  "오늘 나를 놀라게 한 일은?","오늘 하루를 한 단어로 말한다면?","오늘 본 것 중 가장 예뻤던 것은?",
+  "오늘 노래를 하나 고른다면?","오늘 내 마음의 날씨는?","오늘 처음 해 본 일이 있나요?",
+  "요즘 나의 고민은 무엇인가요?","오늘 가족과 함께한 일은?","오늘 나에게 선물을 준다면?"
+];
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const iso = (y, m, d) => `${y}-${pad(m)}-${pad(d)}`;
+const todayStr = () => { const t = new Date(); return iso(t.getFullYear(), t.getMonth()+1, t.getDate()); };
+const isLeap = y => (y%4===0 && y%100!==0) || y%400===0;
+
+let user = null;
+let cur = todayStr();   // 보고 있는 날짜 (YYYY-MM-DD)
+let loadSeq = 0;
+
+function parts(s){ const [y,m,d] = s.split("-").map(Number); return {y,m,d}; }
+function shift(s, days){
+  const {y,m,d} = parts(s);
+  const t = new Date(y, m-1, d + days);
+  return iso(t.getFullYear(), t.getMonth()+1, t.getDate());
+}
+function dayOfYear(s){
+  const {y,m,d} = parts(s);
+  return Math.round((new Date(y,m-1,d) - new Date(y,0,0)) / 864e5);
+}
+const dow = s => "일월화수목금토"[new Date(...Object.values(parts(s)).map((v,i)=>i===1?v-1:v)).getDay()];
+
+/* ---------- 로그인 ---------- */
+$("loginBtn").onclick = async () => {
+  $("loginErr").textContent = "";
+  const provider = new GoogleAuthProvider();
+  try {
+    await signInWithPopup(auth, provider);
+  } catch (e) {
+    if (["auth/popup-blocked","auth/operation-not-supported-in-this-environment"].includes(e.code)) {
+      await signInWithRedirect(auth, provider);
+    } else if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") {
+      $("loginErr").textContent = "로그인에 실패했어요. 다시 눌러 주세요. (" + e.code + ")";
+    }
+  }
+};
+$("logout").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, u => {
+  user = u;
+  $("loading").hidden = true;
+  $("login").hidden = !!u;
+  $("app").hidden = !u;
+  $("logout").hidden = !u;
+  $("who").textContent = u ? (u.displayName || u.email || "") : "";
+  if (u) render();
+});
+
+/* ---------- 날짜 이동 ---------- */
+$("prev").onclick = () => go(shift(cur, -1));
+$("next").onclick = () => go(shift(cur, 1));
+$("today").onclick = () => go(todayStr());
+$("picker").onchange = e => { if (e.target.value) go(e.target.value); };
+function go(s){ cur = s; render(); }
+
+/* ---------- 화면 ---------- */
+async function render(){
+  const seq = ++loadSeq;
+  const {m,d} = parts(cur);
+  $("picker").value = cur;
+  $("question").textContent = QUESTIONS[dayOfYear(cur) % QUESTIONS.length];
+
+  const dates = [];
+  for (let i=0;i<YEARS;i++){
+    const y = START_YEAR + i;
+    dates.push(m===2 && d===29 && !isLeap(y) ? null : iso(y,m,d));
+  }
+  const ids = dates.filter(Boolean);
+  const saved = {};
+  try {
+    const snap = await getDocs(query(collection(db, "users", user.uid, "entries"), where(documentId(), "in", ids)));
+    snap.forEach(s => saved[s.id] = s.data());
+  } catch (e) {
+    $("rows").textContent = "일기를 불러오지 못했어요. 새로고침해 주세요.";
+    return;
+  }
+  if (seq !== loadSeq) return;
+
+  const box = $("rows");
+  box.replaceChildren();
+  dates.forEach((ds, i) => box.append(makeCard(START_YEAR + i, ds, saved[ds] || null)));
+}
+
+function makeCard(year, ds, data){
+  const card = document.createElement("div");
+  card.className = "card";
+  const h = document.createElement("h3");
+  const t = document.createElement("span");
+  const sm = document.createElement("small");
+  t.textContent = `${i18nYear(year)}`;
+  h.append(t, sm);
+  card.append(h);
+
+  if (!ds){
+    card.classList.add("locked");
+    sm.textContent = "이 해에는 2월 29일이 없어요";
+    return card;
+  }
+  sm.textContent = `${ds} (${dow(ds)})`;
+  if (ds === todayStr()) card.classList.add("now");
+  if (ds > todayStr()){
+    card.classList.add("locked");
+    const p = document.createElement("p");
+    p.className = "note";
+    p.textContent = "아직 오지 않은 날이에요. 그날이 되면 적을 수 있어요 🌱";
+    card.append(p);
+    return card;
+  }
+
+  let mood = data?.mood || "";
+  const moods = document.createElement("div");
+  moods.className = "moods";
+  MOODS.forEach(em => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = em;
+    b.setAttribute("aria-label", "기분 " + em);
+    if (em === mood) b.classList.add("on");
+    b.onclick = () => {
+      mood = (mood === em) ? "" : em;
+      moods.querySelectorAll("button").forEach(x => x.classList.toggle("on", x.textContent === mood));
+    };
+    moods.append(b);
+  });
+
+  const ta = document.createElement("textarea");
+  ta.maxLength = 5000;
+  ta.placeholder = "오늘 있었던 일을 몇 줄만 적어 보세요";
+  ta.value = data?.text || "";
+
+  const act = document.createElement("div");
+  act.className = "act";
+  const save = document.createElement("button");
+  save.className = "primary"; save.textContent = "저장";
+  const del = document.createElement("button");
+  del.textContent = "지우기"; del.hidden = !data;
+  const msg = document.createElement("span");
+  msg.className = "msg";
+  if (data?.savedAt?.toDate) msg.textContent = "저장됨 " + fmt(data.savedAt.toDate());
+
+  save.onclick = async () => {
+    const text = ta.value.trim();
+    if (!text && !mood){ msg.textContent = "글이나 기분을 먼저 적어 주세요"; return; }
+    save.disabled = true; msg.textContent = "저장 중…";
+    try {
+      await setDoc(doc(db, "users", user.uid, "entries", ds), { text, mood, savedAt: serverTimestamp() });
+      msg.textContent = "저장됐어요 ✅ " + fmt(new Date());
+      del.hidden = false;
+    } catch (e) {
+      msg.textContent = "저장에 실패했어요. 다시 눌러 주세요";
+    }
+    save.disabled = false;
+  };
+  del.onclick = async () => {
+    if (!confirm(`${ds} 일기를 지울까요? 되돌릴 수 없어요.`)) return;
+    try {
+      await deleteDoc(doc(db, "users", user.uid, "entries", ds));
+      ta.value = ""; mood = "";
+      moods.querySelectorAll("button").forEach(x => x.classList.remove("on"));
+      del.hidden = true; msg.textContent = "지웠어요";
+    } catch (e) { msg.textContent = "지우지 못했어요"; }
+  };
+
+  act.append(save, del, msg);
+  card.append(moods, ta, act);
+  return card;
+}
+function i18nYear(y){ return `${y - START_YEAR + 1}년차 · ${y}년`; }
+function fmt(d){ return `${d.getMonth()+1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+</script>
+</body>
+</html>
