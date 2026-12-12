@@ -4,6 +4,164 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>행복셀러의 5년 일기</title>
+<style>
+:root{
+  --coral:#FF7A59;
+  --ink:#F2F0FF;
+  --sub:#B9B5DB;
+  --card:rgba(14,16,52,.5);
+  --line:rgba(255,255,255,.14);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  font-family:"맑은 고딕","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+  color:var(--ink);
+  line-height:1.6;
+  word-break:keep-all;
+  min-height:100vh;
+  /* 케이티샛 홈페이지 배경 이미지 + 글자가 잘 보이도록 살짝 어둡게 */
+  background:
+    linear-gradient(rgba(6,10,36,.15),rgba(6,10,36,.3)),
+    url("images/bg-pc.jpg") center/cover no-repeat,
+    #0a1238;
+  background-attachment:fixed;
+}
+@media (max-width:760px){
+  body{
+    background:
+      linear-gradient(rgba(6,10,36,.15),rgba(6,10,36,.3)),
+      url("images/bg-mobile.jpg") center/cover no-repeat,
+      #0a1238;
+    background-attachment:fixed;
+  }
+}
+
+/* 고정 헤더 */
+header{
+  position:sticky;top:0;z-index:20;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 20px;
+  background:rgba(11,10,38,.55);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);
+}
+header h1{margin:0;font-size:20px;letter-spacing:-.02em}
+
+button{
+  font-family:inherit;font-size:16px;color:var(--ink);cursor:pointer;
+  background:rgba(255,255,255,.08);
+  border:1px solid var(--line);border-radius:12px;
+  padding:9px 14px;
+  transition:background .15s,border-color .15s,transform .1s;
+}
+button:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.3)}
+button:active{transform:scale(.97)}
+button:focus-visible,textarea:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+#loginBtn,.save{background:var(--coral);border-color:var(--coral);color:#fff;font-weight:700}
+#loginBtn:hover,.save:hover{background:#ff8d70;border-color:#ff8d70}
+
+main{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:18px 16px 24px}
+
+/* 날짜 막대 */
+#dateBar{
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;
+  margin-bottom:16px;
+}
+#dateLabel{font-size:18px;font-weight:700;padding:0 6px;text-align:center}
+
+/* 오늘의 질문 */
+#question{
+  background:linear-gradient(120deg,rgba(255,122,89,.22),rgba(255,122,89,.08));
+  border:1px solid rgba(255,122,89,.45);
+  border-radius:18px;padding:14px 18px;margin-bottom:18px;
+}
+#question h2{margin:0 0 2px;font-size:13px;color:var(--coral);letter-spacing:.04em}
+#question p{margin:0;font-size:19px;font-weight:700}
+
+/* 카드 */
+#years{display:grid;gap:14px}
+article{
+  --c:var(--coral);
+  background:var(--card);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  border:1px solid var(--line);
+  border-left:8px solid var(--c);
+  border-radius:20px;
+  padding:16px 18px;
+  transition:transform .2s,box-shadow .2s;
+}
+article:hover{transform:translateY(-4px);box-shadow:0 12px 28px rgba(0,0,0,.4)}
+article.y1{--c:#FF7A59}
+article.y2{--c:#FFC857}
+article.y3{--c:#5ED3A2}
+article.y4{--c:#5BB5FF}
+article.y5{--c:#B58CFF}
+article h3{margin:0 0 10px;font-size:17px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* 뱃지 */
+.badge{
+  display:inline-block;font-size:12px;font-weight:700;
+  color:#1a1740;background:var(--c);
+  border-radius:999px;padding:2px 10px;
+}
+
+.moods{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.moods button{font-size:24px;line-height:1.2;padding:4px 10px;border-radius:999px}
+
+textarea{
+  width:100%;min-height:96px;resize:vertical;
+  font:inherit;font-size:16px;color:var(--ink);
+  background:rgba(8,7,30,.55);
+  border:1px solid var(--line);border-radius:14px;padding:12px;
+}
+textarea::placeholder{color:#8f8bb5}
+.save{margin-top:10px}
+
+/* 빈 화면 (아직 오지 않은 날) */
+.empty{
+  margin:0;text-align:center;
+  border:2px dashed rgba(255,255,255,.28);
+  border-radius:16px;padding:22px 12px;
+  color:var(--sub);
+}
+.empty .lock{display:block;font-size:30px;margin-bottom:4px}
+
+/* 바닥글 */
+footer{
+  position:relative;z-index:1;text-align:center;
+  padding:8px 16px 90px;color:var(--sub);font-size:14px;
+}
+footer p{margin:0}
+
+/* 토스트 */
+#toast{
+  position:fixed;left:50%;bottom:24px;z-index:50;
+  transform:translate(-50%,24px);
+  background:#fff;color:#1a1740;font-weight:700;
+  border-radius:999px;padding:12px 22px;
+  box-shadow:0 10px 30px rgba(0,0,0,.45);
+  opacity:0;pointer-events:none;
+  transition:opacity .25s,transform .25s;
+}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* 휴대폰 */
+@media (max-width:560px){
+  header{padding:10px 12px}
+  header h1{font-size:16px}
+  button{font-size:15px;padding:9px 11px}
+  #dateBar{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  #dateLabel{grid-column:1 / -1;order:-1;font-size:19px;padding:2px 0 4px}
+  #prevBtn,#nextBtn{width:100%}
+  #todayBtn,#calendarBtn{width:100%}
+  article{padding:14px}
+}
+@media (prefers-reduced-motion:reduce){
+  article,#toast{transition:none}
+}
+</style>
 </head>
 <body>
 
@@ -38,6 +196,8 @@
   <p>시작 연도: <span id="startYear"></span>년</p>
 </footer>
 
+<div id="toast" role="status" aria-live="polite"></div>
+
 <script>
 const START_YEAR = 2026;
 const YEARS = 5;
@@ -53,21 +213,43 @@ document.getElementById("startYear").textContent = START_YEAR;
 document.getElementById("dateLabel").textContent =
   `${todayYear}년 ${month}월 ${day}일 (${dayNames[now.getDay()]})`;
 
+/* 토스트 */
+const toast = document.getElementById("toast");
+let toastTimer;
+function showToast(msg){
+  toast.textContent = msg;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+}
+
 const box = document.getElementById("years");
 for (let i = 0; i < YEARS; i++) {
   const year = START_YEAR + i;
   const card = document.createElement("article");
+  card.className = "y" + (i + 1);
 
   const title = document.createElement("h3");
-  title.textContent = `${i + 1}년차 · ${year}년 ${month}월 ${day}일`;
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = `${i + 1}년째`;
+  const text = document.createElement("span");
+  text.textContent = `${year}년 ${month}월 ${day}일`;
+  title.append(text, badge);
   card.append(title);
 
   if (year > todayYear) {
     const p = document.createElement("p");
-    p.textContent = "아직 오지 않은 날이에요";
+    p.className = "empty";
+    const lock = document.createElement("span");
+    lock.className = "lock";
+    lock.textContent = "🔒";
+    lock.setAttribute("aria-hidden", "true");
+    p.append(lock, "아직 오지 않은 날이에요");
     card.append(p);
   } else {
     const moods = document.createElement("div");
+    moods.className = "moods";
     MOODS.forEach(m => {
       const b = document.createElement("button");
       b.type = "button";
@@ -82,7 +264,9 @@ for (let i = 0; i < YEARS; i++) {
 
     const save = document.createElement("button");
     save.type = "button";
+    save.className = "save";
     save.textContent = "저장";
+    save.onclick = () => showToast("저장했어요 ✅");
 
     card.append(moods, ta, save);
   }
