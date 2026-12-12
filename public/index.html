@@ -152,6 +152,31 @@ textarea::placeholder{color:#8f8bb5}
 .save.loading::before{content:"";display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2px solid rgba(255,255,255,.5);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* 시작 연도 바꾸기 창 */
+#changeStartBtn{font-size:13px;padding:3px 12px;border-radius:999px;margin-left:6px}
+.modal{
+  position:fixed;inset:0;z-index:40;
+  display:flex;align-items:center;justify-content:center;padding:16px;
+  background:rgba(4,6,24,.65);
+  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+}
+.modal-box{
+  width:100%;max-width:380px;
+  background:#14173f;border:1px solid var(--line);border-radius:20px;
+  padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.5);
+}
+.modal-box h2{margin:0 0 4px;font-size:19px}
+.modal-note{margin:0 0 14px;color:var(--sub);font-size:14px}
+#yearChoices{display:flex;flex-wrap:wrap;gap:8px}
+#yearChoices label{
+  cursor:pointer;border:1px solid var(--line);border-radius:999px;
+  padding:8px 16px;background:rgba(255,255,255,.06);font-size:16px;
+}
+#yearChoices input{position:absolute;opacity:0;pointer-events:none}
+#yearChoices label:has(input:checked){background:var(--coral);border-color:var(--coral);color:#fff;font-weight:700}
+#yearChoices label:has(input:focus-visible){outline:3px solid var(--coral);outline-offset:2px}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+
 /* 바닥글 */
 footer{
   position:relative;z-index:1;text-align:center;
@@ -229,8 +254,22 @@ footer p{margin:0}
 
 <!-- 5. 바닥글 -->
 <footer>
-  <p>시작 연도: <span id="startYear"></span>년</p>
+  <p>시작 연도: <span id="startYear"></span>년 <button type="button" id="changeStartBtn">바꾸기</button></p>
 </footer>
+
+<!-- 시작 연도 바꾸기 창 -->
+<div id="modal" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle">시작 연도 바꾸기</h2>
+    <p class="modal-note">5년 일기가 시작하는 해를 골라요. 올해부터 4년 전까지 고를 수 있어요.</p>
+    <div id="yearChoices" role="radiogroup" aria-labelledby="modalTitle"></div>
+    <div class="error" id="modalErr" role="alert"></div>
+    <div class="modal-actions">
+      <button type="button" id="modalCancel">취소</button>
+      <button type="button" id="modalSave" class="save">저장</button>
+    </div>
+  </div>
+</div>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -313,6 +352,23 @@ let user = null;                               // 로그인한 사람
 let authReady = false;                         // 로그인 상태를 확인했는지
 let settingsReady = false;                     // 내 설정(시작 연도)을 불러왔는지
 let renderSeq = 0;                             // 오래된 불러오기 결과를 버리기 위한 번호
+let dirtyChecks = [];                          // 칸마다 '저장 안 한 글이 있나?'를 알려 주는 함수들
+
+/* 저장 안 한 글이 있으면 물어본다. 계속해도 되면 true */
+function confirmLeave() {
+  if (!dirtyChecks.some(isDirty => isDirty())) return true;
+  return confirm("저장하지 않은 글이 있어요. 저장하지 않고 옮길까요?");
+}
+/* 창을 닫거나 새로고침할 때도 물어본다 */
+window.addEventListener("beforeunload", e => {
+  if (dirtyChecks.some(isDirty => isDirty())) { e.preventDefault(); e.returnValue = ""; }
+});
+
+/* 5년 칸의 첫 해: 시작한 해부터, 5년이 지나면 올해를 포함한 최근 5년 */
+function firstShownYear() {
+  const thisYear = today.getFullYear();
+  return thisYear > startYear + YEARS - 1 ? thisYear - (YEARS - 1) : startYear;
+}
 
 $("startYear").textContent = startYear;
 
@@ -327,7 +383,7 @@ function showToast(msg, ms = 2200) {
 }
 
 /* 날짜 이동 */
-function go(d) { cur = startOfDay(d); render(); }
+function go(d) { if (!confirmLeave()) return; cur = startOfDay(d); render(); }
 $("prevBtn").onclick = () => go(addDays(cur, -1));
 $("nextBtn").onclick = () => go(addDays(cur, 1));
 $("todayBtn").onclick = () => go(today);
@@ -387,6 +443,7 @@ function loginPrompt() {
 function buildForm(entryId, data) {
   const frag = document.createDocumentFragment();
   let mood = MOODS.some(m => m.key === data?.mood) ? data.mood : "";
+  const saved = { text: data?.text || "", mood };          // 마지막으로 저장된 모습
 
   const moods = document.createElement("div");
   moods.className = "moods";
@@ -425,6 +482,7 @@ function buildForm(entryId, data) {
   err.setAttribute("role", "alert");
 
   ta.oninput = () => { updateCount(); err.textContent = ""; };
+  dirtyChecks.push(() => ta.value !== saved.text || mood !== saved.mood);   // 고쳤는데 저장 안 했으면 true
 
   const save = document.createElement("button");
   save.type = "button";
@@ -457,6 +515,8 @@ function buildForm(entryId, data) {
       });
       ta.value = text;
       updateCount();
+      saved.text = text;                                   // 저장됐으니 이제 '고치지 않은' 상태
+      saved.mood = mood;
       showToast("저장했어요 ✅");
     } catch (e) {
       const code = e.code || e.message;
@@ -477,6 +537,7 @@ function buildForm(entryId, data) {
 /* ---------- 5년 칸 그리기 ---------- */
 async function render() {
   const seq = ++renderSeq;
+  dirtyChecks = [];                                     // 칸을 새로 그리니 감시도 새로 시작
   const month = cur.getMonth() + 1;
   const day = cur.getDate();
 
@@ -497,7 +558,7 @@ async function render() {
 
     if (loadingAll) { card.append(skeleton()); continue; }   // 시작 연도를 알 때까지는 회색 상자만
 
-    const year = startYear + i;
+    const year = firstShownYear() + i;
     const date = new Date(year, month - 1, day);
     const exists = date.getMonth() === month - 1;      // 2월 29일이 없는 해는 false
 
@@ -508,7 +569,7 @@ async function render() {
       : `${year}년 ${month}월 ${day}일`;
     const badge = document.createElement("span");
     badge.className = "badge";
-    badge.textContent = `${i + 1}년째`;
+    badge.textContent = `${year - startYear + 1}년째`;      // 시작한 해부터 센 숫자
     title.append(text, badge);
     card.append(title);
 
@@ -578,6 +639,7 @@ async function doLogin(btn) {
 $("loginBtn").onclick = () => doLogin($("loginBtn"));
 
 $("logoutBtn").onclick = async () => {
+  if (!confirmLeave()) return;
   try { await signOut(auth); showToast("로그아웃했어요"); }
   catch (e) { showToast(`로그아웃에 실패했어요 (${e.code || e.message})`, 4000); }
 };
@@ -597,6 +659,71 @@ async function loadStartYear(u) {
     return today.getFullYear();
   }
 }
+
+/* ---------- 시작 연도 바꾸기 창 ---------- */
+const modal = $("modal");
+let modalOpener = null;
+
+function closeModal() {
+  modal.hidden = true;
+  if (modalOpener) modalOpener.focus();
+}
+
+$("changeStartBtn").onclick = () => {
+  if (!user || !settingsReady) { showToast("로그인하면 시작 연도를 바꿀 수 있어요"); return; }
+  if (!confirmLeave()) return;
+  modalOpener = $("changeStartBtn");
+  const thisYear = today.getFullYear();
+  const box = $("yearChoices");
+  box.replaceChildren();
+  for (let y = thisYear; y > thisYear - YEARS && y >= 2000; y--) {   // 올해부터 4년 전까지
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "startYearChoice";
+    input.value = String(y);
+    input.checked = (y === startYear);
+    input.onchange = () => { $("modalErr").textContent = ""; };
+    label.append(input, `${y}년`);
+    box.append(label);
+  }
+  $("modalErr").textContent = "";
+  modal.hidden = false;
+  (box.querySelector("input:checked") || box.querySelector("input")).focus();
+};
+
+$("modalCancel").onclick = closeModal;
+modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });   // 바깥을 누르면 닫기
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !modal.hidden) closeModal(); });
+
+$("modalSave").onclick = async () => {
+  const picked = document.querySelector("#yearChoices input:checked");
+  if (!picked) { $("modalErr").textContent = "시작할 해를 하나 골라 주세요"; return; }
+  const u = user;
+  if (!u) { $("modalErr").textContent = "로그인이 풀렸어요. 다시 로그인해 주세요"; return; }
+  const year = Number(picked.value);
+  const btn = $("modalSave");
+  btn.disabled = true;
+  btn.classList.add("loading");
+  btn.textContent = "저장 중…";
+  try {
+    await setDoc(doc(db, "users", u.uid), { startYear: year });
+    startYear = year;
+    $("startYear").textContent = startYear;
+    closeModal();
+    showToast(`시작 연도를 ${year}년으로 바꿨어요 ✅`);
+    render();
+  } catch (e) {
+    const code = e.code || e.message;
+    $("modalErr").textContent = e.code === "permission-denied"
+      ? `저장할 수 없어요. 다시 로그인해 보세요 (${code})`
+      : `저장에 실패했어요. 잠시 뒤 다시 눌러 주세요 (${code})`;
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove("loading");
+    btn.textContent = "저장";
+  }
+};
 
 /* 로그인 상태에 따라 머리글과 5년 칸 바꾸기 */
 let firstAuthCheck = true;
