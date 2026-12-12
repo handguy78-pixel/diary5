@@ -59,8 +59,8 @@ button{
 button:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.3)}
 button:active{transform:scale(.97)}
 button:focus-visible,textarea:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
-#loginBtn,.save{background:var(--coral);border-color:var(--coral);color:#fff;font-weight:700}
-#loginBtn:hover,.save:hover{background:#ff8d70;border-color:#ff8d70}
+#loginBtn,.save,.cta{background:var(--coral);border-color:var(--coral);color:#fff;font-weight:700}
+#loginBtn:hover,.save:hover,.cta:hover{background:#ff8d70;border-color:#ff8d70}
 
 [hidden]{display:none!important}
 #authBox,#userBox{display:flex;align-items:center;gap:8px;min-width:0}
@@ -137,6 +137,21 @@ textarea::placeholder{color:#8f8bb5}
 }
 .empty .lock{display:block;font-size:30px;margin-bottom:4px}
 
+
+/* 불러오는 중(스켈레톤), 저장 중, 오류 안내 */
+.cta{margin-top:12px}
+.moods button.on{background:rgba(255,122,89,.28);border-color:var(--coral)}
+.skeleton{display:grid;gap:10px}
+.skeleton span{display:block;height:18px;border-radius:10px;background:rgba(255,255,255,.14);animation:pulse 1.2s ease-in-out infinite}
+.skeleton .sk-box{height:96px;border-radius:14px}
+.skeleton .short{width:30%}
+@keyframes pulse{50%{opacity:.4}}
+.error{color:#ff8a8a;font-size:14px;font-weight:700;margin-top:6px}
+.error:empty{display:none}
+.save.loading{opacity:.85;cursor:progress}
+.save.loading::before{content:"";display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2px solid rgba(255,255,255,.5);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
 /* 바닥글 */
 footer{
   position:relative;z-index:1;text-align:center;
@@ -172,6 +187,7 @@ footer p{margin:0}
 }
 @media (prefers-reduced-motion:reduce){
   article,#toast{transition:none}
+  .skeleton span,.save.loading::before{animation:none}
 }
 </style>
 </head>
@@ -222,6 +238,8 @@ footer p{margin:0}
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut }
   from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDh-6D74mhkirW7-fWVAMWMbRJCFC73Dsg",
@@ -233,11 +251,18 @@ const firebaseConfig = {
 };
 const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
+const db = getFirestore(firebaseApp);
 
-const START_YEAR = 2026;
 const YEARS = 5;
 const MAX_CHARS = 300;
-const MOODS = ["😄", "😊", "😐", "😢", "😡"];
+// 기분 스티커: 화면에는 이모지, 저장할 때는 규칙이 허용하는 영어 이름(key)
+const MOODS = [
+  { key: "great", emoji: "😄", name: "아주 좋아요" },
+  { key: "good",  emoji: "😊", name: "좋아요" },
+  { key: "soso",  emoji: "😐", name: "그저 그래요" },
+  { key: "sad",   emoji: "😢", name: "슬퍼요" },
+  { key: "angry", emoji: "😡", name: "화나요" }
+];
 const dayNames = "일월화수목금토";
 
 /* 오늘의 격언 31개 (날짜의 '일'에 맞춰 1일 = 1번 ... 31일 = 31번) */
@@ -282,9 +307,14 @@ const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + 
 const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 const today = startOfDay(new Date());
-let cur = today;                       // 지금 보고 있는 날짜
+let cur = today;                               // 지금 보고 있는 날짜
+let startYear = today.getFullYear();           // 5년 칸의 시작 연도 (로그인하면 내 설정에서 가져옴)
+let user = null;                               // 로그인한 사람
+let authReady = false;                         // 로그인 상태를 확인했는지
+let settingsReady = false;                     // 내 설정(시작 연도)을 불러왔는지
+let renderSeq = 0;                             // 오래된 불러오기 결과를 버리기 위한 번호
 
-$("startYear").textContent = START_YEAR;
+$("startYear").textContent = startYear;
 
 /* 토스트 */
 const toast = $("toast");
@@ -313,7 +343,9 @@ picker.onchange = () => {
   go(new Date(y, m - 1, d));
 };
 
-/* 잠긴 칸 */
+/* ---------- 작은 부품들 ---------- */
+
+/* 잠긴 칸 (글은 textContent로만 넣는다) */
 function lockedBox(icon, message) {
   const p = document.createElement("p");
   p.className = "empty";
@@ -325,8 +357,126 @@ function lockedBox(icon, message) {
   return p;
 }
 
-/* 5년 칸 그리기 */
-function render() {
+/* 불러오는 동안 보이는 회색 상자 */
+function skeleton() {
+  const s = document.createElement("div");
+  s.className = "skeleton";
+  s.setAttribute("aria-busy", "true");
+  s.setAttribute("aria-label", "불러오는 중");
+  ["sk-line", "sk-box", "sk-line short"].forEach(c => {
+    const part = document.createElement("span");
+    part.className = c;
+    s.append(part);
+  });
+  return s;
+}
+
+/* 로그인 전: 일기 칸 대신 보이는 안내와 로그인 버튼 */
+function loginPrompt() {
+  const p = lockedBox("🔒", "로그인하면 일기를 쓸 수 있어요");
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "cta";
+  b.textContent = "Google로 로그인";
+  b.onclick = () => doLogin(b);
+  p.append(b);
+  return p;
+}
+
+/* 일기 쓰는 칸 (저장된 일기가 있으면 채워서) */
+function buildForm(entryId, data) {
+  const frag = document.createDocumentFragment();
+  let mood = MOODS.some(m => m.key === data?.mood) ? data.mood : "";
+
+  const moods = document.createElement("div");
+  moods.className = "moods";
+  MOODS.forEach(m => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = m.emoji;
+    b.setAttribute("aria-label", `기분: ${m.name}`);
+    const paint = () => {
+      b.classList.toggle("on", mood === m.key);
+      b.setAttribute("aria-pressed", String(mood === m.key));
+    };
+    paint();
+    b.onclick = () => {
+      mood = (mood === m.key) ? "" : m.key;               // 다시 누르면 선택이 풀린다
+      moods.querySelectorAll("button").forEach(x => x._paint && x._paint());
+      err.textContent = "";
+    };
+    b._paint = paint;
+    moods.append(b);
+  });
+
+  const ta = document.createElement("textarea");
+  ta.maxLength = MAX_CHARS;
+  ta.rows = 4;
+  ta.placeholder = `오늘 있었던 일을 적어 보세요 (${MAX_CHARS}자까지)`;
+  ta.value = data?.text || "";
+
+  const count = document.createElement("div");
+  count.className = "count";
+  const updateCount = () => { count.textContent = `${ta.value.length} / ${MAX_CHARS}`; };
+  updateCount();
+
+  const err = document.createElement("div");
+  err.className = "error";
+  err.setAttribute("role", "alert");
+
+  ta.oninput = () => { updateCount(); err.textContent = ""; };
+
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "save";
+  save.textContent = "저장";
+
+  save.onclick = async () => {
+    err.textContent = "";
+    const text = ta.value.trim();
+    if (ta.value.length > MAX_CHARS) {
+      err.textContent = `글은 ${MAX_CHARS}자까지만 쓸 수 있어요 (지금 ${ta.value.length}자)`;
+      return;
+    }
+    if (!text && !mood) {
+      err.textContent = "글을 쓰거나 기분 스티커를 하나 골라 주세요";
+      return;
+    }
+    const u = user;
+    if (!u) { err.textContent = "로그인이 풀렸어요. 다시 로그인해 주세요"; return; }
+
+    save.disabled = true;
+    save.classList.add("loading");
+    save.textContent = "저장 중…";
+    try {
+      await setDoc(doc(db, "users", u.uid, "entries", entryId), {
+        date: entryId,
+        text,
+        mood,
+        updatedAt: serverTimestamp()
+      });
+      ta.value = text;
+      updateCount();
+      showToast("저장했어요 ✅");
+    } catch (e) {
+      const code = e.code || e.message;
+      err.textContent = e.code === "permission-denied"
+        ? `저장할 수 없어요. 다시 로그인해 보세요 (${code})`
+        : `저장에 실패했어요. 잠시 뒤 다시 눌러 주세요 (${code})`;
+    } finally {
+      save.disabled = false;
+      save.classList.remove("loading");
+      save.textContent = "저장";
+    }
+  };
+
+  frag.append(moods, ta, count, err, save);
+  return frag;
+}
+
+/* ---------- 5년 칸 그리기 ---------- */
+async function render() {
+  const seq = ++renderSeq;
   const month = cur.getMonth() + 1;
   const day = cur.getDate();
 
@@ -337,13 +487,19 @@ function render() {
   const box = $("years");
   box.replaceChildren();
 
-  for (let i = 0; i < YEARS; i++) {
-    const year = START_YEAR + i;
-    const date = new Date(year, month - 1, day);
-    const exists = date.getMonth() === month - 1;      // 2월 29일이 없는 해는 false
+  const slots = [];                                     // 저장된 일기를 불러와야 하는 칸들
+  const loadingAll = !authReady || (user && !settingsReady);
 
+  for (let i = 0; i < YEARS; i++) {
     const card = document.createElement("article");
     card.className = "y" + (i + 1);
+    box.append(card);
+
+    if (loadingAll) { card.append(skeleton()); continue; }   // 시작 연도를 알 때까지는 회색 상자만
+
+    const year = startYear + i;
+    const date = new Date(year, month - 1, day);
+    const exists = date.getMonth() === month - 1;      // 2월 29일이 없는 해는 false
 
     const title = document.createElement("h3");
     const text = document.createElement("span");
@@ -360,39 +516,34 @@ function render() {
       card.append(lockedBox("📅", "이 해에는 2월 29일이 없어요"));
     } else if (date > today) {
       card.append(lockedBox("🔒", "아직 오지 않은 날이에요"));
+    } else if (!user) {
+      card.append(loginPrompt());
     } else {
-      const moods = document.createElement("div");
-      moods.className = "moods";
-      MOODS.forEach(m => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.textContent = m;
-        moods.append(b);
-      });
-
-      const ta = document.createElement("textarea");
-      ta.maxLength = MAX_CHARS;
-      ta.rows = 4;
-      ta.placeholder = `오늘 있었던 일을 적어 보세요 (${MAX_CHARS}자까지)`;
-
-      const count = document.createElement("div");
-      count.className = "count";
-      count.textContent = `0 / ${MAX_CHARS}`;
-      ta.oninput = () => { count.textContent = `${ta.value.length} / ${MAX_CHARS}`; };
-
-      const save = document.createElement("button");
-      save.type = "button";
-      save.className = "save";
-      save.textContent = "저장";
-      save.onclick = () => showToast("저장했어요 ✅");
-
-      card.append(moods, ta, count, save);
+      const holder = skeleton();
+      card.append(holder);
+      slots.push({ id: iso(date), holder });
     }
-    box.append(card);
   }
-}
+  if (!slots.length) return;
 
-render();
+  const u = user;
+  let snaps;
+  try {
+    snaps = await Promise.all(
+      slots.map(s => getDoc(doc(db, "users", u.uid, "entries", s.id)))
+    );
+  } catch (e) {
+    if (seq !== renderSeq) return;
+    const code = e.code || e.message;
+    slots.forEach(s => s.holder.replaceWith(lockedBox("⚠️", `일기를 불러오지 못했어요 (${code})`)));
+    showToast(`일기를 불러오지 못했어요 (${code})`, 5000);
+    return;
+  }
+  if (seq !== renderSeq) return;                        // 그 사이 날짜를 또 바꿨으면 버린다
+  slots.forEach((s, k) => {
+    s.holder.replaceWith(buildForm(s.id, snaps[k].exists() ? snaps[k].data() : null));
+  });
+}
 
 /* ---------- Google 로그인 ---------- */
 // 카카오톡·네이버·인스타그램 같은 앱 안 브라우저는 Google이 로그인을 막아요
@@ -409,11 +560,11 @@ const LOGIN_ERRORS = {
 };
 const IN_APP_MESSAGE = "카카오톡 같은 앱 안 브라우저에서는 Google 로그인이 안 돼요. 크롬이나 사파리로 열어 주세요";
 
-$("loginBtn").onclick = async () => {
+async function doLogin(btn) {
   if (IN_APP.test(navigator.userAgent)) { showToast(IN_APP_MESSAGE, 6000); return; }
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });   // 매번 계정 고르는 창
-  $("loginBtn").disabled = true;
+  btn.disabled = true;
   try {
     await signInWithPopup(auth, provider);
   } catch (e) {
@@ -421,29 +572,65 @@ $("loginBtn").onclick = async () => {
     if (e.code === "auth/disallowed-useragent") showToast(IN_APP_MESSAGE, 6000);
     else showToast(LOGIN_ERRORS[e.code] || `로그인에 실패했어요 (${e.code || e.message})`, 5000);
   } finally {
-    $("loginBtn").disabled = false;
+    btn.disabled = false;
   }
-};
+}
+$("loginBtn").onclick = () => doLogin($("loginBtn"));
 
 $("logoutBtn").onclick = async () => {
   try { await signOut(auth); showToast("로그아웃했어요"); }
   catch (e) { showToast(`로그아웃에 실패했어요 (${e.code || e.message})`, 4000); }
 };
 
-/* 로그인 상태에 따라 머리글 바꾸기 */
+/* 내 설정(시작 연도): 처음 로그인하면 올해로 만든다 */
+async function loadStartYear(u) {
+  const ref = doc(db, "users", u.uid);
+  try {
+    const snap = await getDoc(ref);
+    const saved = snap.exists() ? snap.data().startYear : undefined;
+    if (Number.isInteger(saved)) return saved;
+    const thisYear = today.getFullYear();
+    await setDoc(ref, { startYear: thisYear });
+    return thisYear;
+  } catch (e) {
+    showToast(`설정을 불러오지 못했어요 (${e.code || e.message})`, 5000);
+    return today.getFullYear();
+  }
+}
+
+/* 로그인 상태에 따라 머리글과 5년 칸 바꾸기 */
 let firstAuthCheck = true;
-onAuthStateChanged(auth, user => {
-  $("loginBtn").hidden = !!user;
-  $("userBox").hidden = !user;
-  if (user) {
-    $("userName").textContent = user.displayName || user.email || "";
+onAuthStateChanged(auth, async u => {
+  user = u;
+  authReady = true;
+  settingsReady = false;
+
+  $("loginBtn").hidden = !!u;
+  $("userBox").hidden = !u;
+  if (u) {
+    $("userName").textContent = u.displayName || u.email || "";
     const photo = $("userPhoto");
-    if (user.photoURL) { photo.src = user.photoURL; photo.hidden = false; }
+    if (u.photoURL) { photo.src = u.photoURL; photo.hidden = false; }
     else { photo.removeAttribute("src"); photo.hidden = true; }
-    if (!firstAuthCheck) showToast(`${user.displayName || "내"}님, 환영해요 🎉`);
+    if (!firstAuthCheck) showToast(`${u.displayName || "내"}님, 환영해요 🎉`);
   }
   firstAuthCheck = false;
+
+  render();                                              // 로그인 전이면 안내, 로그인했으면 회색 상자
+  if (!u) {
+    startYear = today.getFullYear();
+    $("startYear").textContent = startYear;
+    return;
+  }
+  const year = await loadStartYear(u);
+  if (user !== u) return;                                // 그 사이 로그아웃했으면 그만둔다
+  startYear = year;
+  settingsReady = true;
+  $("startYear").textContent = startYear;
+  render();
 });
+
+render();                                                // 처음 화면 (로그인 확인 중이라 회색 상자)
 </script>
 </body>
 </html>
