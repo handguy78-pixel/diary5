@@ -47,7 +47,8 @@ header{
   -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
   border-bottom:1px solid var(--line);
 }
-header h1{margin:0;font-size:20px;letter-spacing:-.02em}
+header h1{margin:0;font-size:20px;letter-spacing:-.02em;min-width:0}
+#titleName{display:inline-block;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 
 button{
   font-family:inherit;font-size:16px;color:var(--ink);cursor:pointer;
@@ -245,7 +246,7 @@ footer p{margin:0}
 
 <!-- 1. 머리글 -->
 <header>
-  <h1>행복셀러의 5년 일기</h1>
+  <h1><span id="titleName">행복셀러</span>의 5년 일기</h1>
   <div id="authBox">
     <button type="button" id="loginBtn">Google로 로그인</button>
     <div id="userBox" hidden>
@@ -895,6 +896,9 @@ onAuthStateChanged(auth, async u => {
 
   $("loginBtn").hidden = !!u;
   $("userBox").hidden = !u;
+  const who = u ? (u.displayName || (u.email || "").split("@")[0] || "행복셀러") : "행복셀러";   // 제목의 이름: 로그인한 사람, 아니면 행복셀러
+  $("titleName").textContent = who;
+  document.title = `${who}의 5년 일기`;
   if (u) {
     $("userName").textContent = u.displayName || u.email || "";
     const photo = $("userPhoto");
