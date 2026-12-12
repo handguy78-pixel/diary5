@@ -71,7 +71,11 @@ main{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:18px 16px
 }
 #dateLabel{font-size:18px;font-weight:700;padding:0 6px;text-align:center}
 
-/* 오늘의 질문 */
+#dateBar{position:relative}
+#datePicker{position:absolute;left:50%;top:100%;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0}
+.count{text-align:right;font-size:13px;color:var(--sub);margin-top:4px}
+
+/* 오늘의 격언 */
 #question{
   background:linear-gradient(120deg,rgba(255,122,89,.22),rgba(255,122,89,.08));
   border:1px solid rgba(255,122,89,.45);
@@ -179,11 +183,12 @@ footer p{margin:0}
     <button type="button" id="nextBtn">내일 ▶</button>
     <button type="button" id="todayBtn">오늘</button>
     <button type="button" id="calendarBtn">달력</button>
+    <input type="date" id="datePicker" tabindex="-1" aria-hidden="true">
   </nav>
 
-  <!-- 3. 오늘의 질문 -->
+  <!-- 3. 오늘의 격언 -->
   <section id="question">
-    <h2>오늘의 질문</h2>
+    <h2>오늘의 격언</h2>
     <p>오늘 가장 기분 좋았던 순간은?</p>
   </section>
 
@@ -201,77 +206,163 @@ footer p{margin:0}
 <script>
 const START_YEAR = 2026;
 const YEARS = 5;
+const MAX_CHARS = 300;
 const MOODS = ["😄", "😊", "😐", "😢", "😡"];
-
-const now = new Date();
-const todayYear = now.getFullYear();
-const month = now.getMonth() + 1;
-const day = now.getDate();
 const dayNames = "일월화수목금토";
 
-document.getElementById("startYear").textContent = START_YEAR;
-document.getElementById("dateLabel").textContent =
-  `${todayYear}년 ${month}월 ${day}일 (${dayNames[now.getDay()]})`;
+/* 오늘의 격언 31개 (날짜의 '일'에 맞춰 1일 = 1번 ... 31일 = 31번) */
+const MAXIMS = [
+  "시작이 반이다.",
+  "천 리 길도 한 걸음부터.",
+  "가는 말이 고와야 오는 말이 곱다.",
+  "낮말은 새가 듣고 밤말은 쥐가 듣는다.",
+  "티끌 모아 태산.",
+  "아는 길도 물어 가라.",
+  "고생 끝에 낙이 온다.",
+  "우물을 파도 한 우물을 파라.",
+  "세 살 버릇 여든까지 간다.",
+  "백지장도 맞들면 낫다.",
+  "말 한마디에 천 냥 빚도 갚는다.",
+  "원숭이도 나무에서 떨어진다.",
+  "하늘이 무너져도 솟아날 구멍이 있다.",
+  "보기 좋은 떡이 먹기도 좋다.",
+  "급할수록 돌아가라.",
+  "같은 값이면 다홍치마.",
+  "벼는 익을수록 고개를 숙인다.",
+  "아니 땐 굴뚝에 연기 나랴.",
+  "작은 고추가 더 맵다.",
+  "윗물이 맑아야 아랫물이 맑다.",
+  "될성부른 나무는 떡잎부터 알아본다.",
+  "쇠뿔도 단김에 빼라.",
+  "사공이 많으면 배가 산으로 간다.",
+  "공든 탑이 무너지랴.",
+  "가랑비에 옷 젖는 줄 모른다.",
+  "서당개 삼 년이면 풍월을 읊는다.",
+  "누워서 떡 먹기.",
+  "열 번 찍어 안 넘어가는 나무 없다.",
+  "친구 따라 강남 간다.",
+  "웃으면 복이 온다.",
+  "빈 수레가 요란하다."
+];
+
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const startOfDay = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+const today = startOfDay(new Date());
+let cur = today;                       // 지금 보고 있는 날짜
+
+$("startYear").textContent = START_YEAR;
 
 /* 토스트 */
-const toast = document.getElementById("toast");
+const toast = $("toast");
 let toastTimer;
-function showToast(msg){
+function showToast(msg) {
   toast.textContent = msg;
   toast.classList.add("show");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
 }
 
-const box = document.getElementById("years");
-for (let i = 0; i < YEARS; i++) {
-  const year = START_YEAR + i;
-  const card = document.createElement("article");
-  card.className = "y" + (i + 1);
+/* 날짜 이동 */
+function go(d) { cur = startOfDay(d); render(); }
+$("prevBtn").onclick = () => go(addDays(cur, -1));
+$("nextBtn").onclick = () => go(addDays(cur, 1));
+$("todayBtn").onclick = () => go(today);
 
-  const title = document.createElement("h3");
-  const badge = document.createElement("span");
-  badge.className = "badge";
-  badge.textContent = `${i + 1}년째`;
-  const text = document.createElement("span");
-  text.textContent = `${year}년 ${month}월 ${day}일`;
-  title.append(text, badge);
-  card.append(title);
+const picker = $("datePicker");
+$("calendarBtn").onclick = () => {
+  picker.value = iso(cur);
+  try { picker.showPicker(); } catch (e) { picker.focus(); picker.click(); }
+};
+picker.onchange = () => {
+  if (!picker.value) return;
+  const [y, m, d] = picker.value.split("-").map(Number);
+  go(new Date(y, m - 1, d));
+};
 
-  if (year > todayYear) {
-    const p = document.createElement("p");
-    p.className = "empty";
-    const lock = document.createElement("span");
-    lock.className = "lock";
-    lock.textContent = "🔒";
-    lock.setAttribute("aria-hidden", "true");
-    p.append(lock, "아직 오지 않은 날이에요");
-    card.append(p);
-  } else {
-    const moods = document.createElement("div");
-    moods.className = "moods";
-    MOODS.forEach(m => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = m;
-      moods.append(b);
-    });
-
-    const ta = document.createElement("textarea");
-    ta.maxLength = 300;
-    ta.rows = 4;
-    ta.placeholder = "오늘 있었던 일을 적어 보세요 (300자까지)";
-
-    const save = document.createElement("button");
-    save.type = "button";
-    save.className = "save";
-    save.textContent = "저장";
-    save.onclick = () => showToast("저장했어요 ✅");
-
-    card.append(moods, ta, save);
-  }
-  box.append(card);
+/* 잠긴 칸 */
+function lockedBox(icon, message) {
+  const p = document.createElement("p");
+  p.className = "empty";
+  const i = document.createElement("span");
+  i.className = "lock";
+  i.textContent = icon;
+  i.setAttribute("aria-hidden", "true");
+  p.append(i, message);
+  return p;
 }
+
+/* 5년 칸 그리기 */
+function render() {
+  const month = cur.getMonth() + 1;
+  const day = cur.getDate();
+
+  $("dateLabel").textContent =
+    `${cur.getFullYear()}년 ${month}월 ${day}일 (${dayNames[cur.getDay()]})`;
+  $("question").querySelector("p").textContent = MAXIMS[day - 1];
+
+  const box = $("years");
+  box.replaceChildren();
+
+  for (let i = 0; i < YEARS; i++) {
+    const year = START_YEAR + i;
+    const date = new Date(year, month - 1, day);
+    const exists = date.getMonth() === month - 1;      // 2월 29일이 없는 해는 false
+
+    const card = document.createElement("article");
+    card.className = "y" + (i + 1);
+
+    const title = document.createElement("h3");
+    const text = document.createElement("span");
+    text.textContent = exists
+      ? `${year}년 ${month}월 ${day}일 (${dayNames[date.getDay()]})`
+      : `${year}년 ${month}월 ${day}일`;
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = `${i + 1}년째`;
+    title.append(text, badge);
+    card.append(title);
+
+    if (!exists) {
+      card.append(lockedBox("📅", "이 해에는 2월 29일이 없어요"));
+    } else if (date > today) {
+      card.append(lockedBox("🔒", "아직 오지 않은 날이에요"));
+    } else {
+      const moods = document.createElement("div");
+      moods.className = "moods";
+      MOODS.forEach(m => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = m;
+        moods.append(b);
+      });
+
+      const ta = document.createElement("textarea");
+      ta.maxLength = MAX_CHARS;
+      ta.rows = 4;
+      ta.placeholder = `오늘 있었던 일을 적어 보세요 (${MAX_CHARS}자까지)`;
+
+      const count = document.createElement("div");
+      count.className = "count";
+      count.textContent = `0 / ${MAX_CHARS}`;
+      ta.oninput = () => { count.textContent = `${ta.value.length} / ${MAX_CHARS}`; };
+
+      const save = document.createElement("button");
+      save.type = "button";
+      save.className = "save";
+      save.textContent = "저장";
+      save.onclick = () => showToast("저장했어요 ✅");
+
+      card.append(moods, ta, count, save);
+    }
+    box.append(card);
+  }
+}
+
+render();
 </script>
 </body>
 </html>
