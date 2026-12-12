@@ -427,16 +427,9 @@ function skeleton() {
   return s;
 }
 
-/* 로그인 전: 일기 칸 대신 보이는 안내와 로그인 버튼 */
+/* 로그인 전: 일기 칸 대신 보이는 안내 (로그인은 머리글 버튼으로) */
 function loginPrompt() {
-  const p = lockedBox("🔒", "로그인하면 일기를 쓸 수 있어요");
-  const b = document.createElement("button");
-  b.type = "button";
-  b.className = "cta";
-  b.textContent = "Google로 로그인";
-  b.onclick = () => doLogin(b);
-  p.append(b);
-  return p;
+  return lockedBox("🔒", "로그인하면 일기를 쓸 수 있어요");
 }
 
 /* 일기 쓰는 칸 (저장된 일기가 있으면 채워서) */
