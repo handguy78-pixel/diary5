@@ -128,6 +128,14 @@ textarea{
 }
 textarea::placeholder{color:#8f8bb5}
 .save{margin-top:10px}
+.weather-note{
+  display:block;width:100%;margin:0 0 10px;
+  font:inherit;font-size:16px;color:var(--ink);
+  background:rgba(8,7,30,.55);
+  border:1px solid var(--line);border-radius:12px;padding:9px 12px;
+}
+.weather-note::placeholder{color:#8f8bb5}
+.weather-note:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 
 /* 빈 화면 (아직 오지 않은 날) */
 .empty{
@@ -343,6 +351,16 @@ const MOODS = [
   { key: "sad",   emoji: "😢", name: "슬퍼요" },
   { key: "angry", emoji: "😡", name: "화나요" }
 ];
+// 날씨: 화면에는 이모지, 저장할 때는 규칙이 허용하는 영어 이름(key)
+const WEATHERS = [
+  { key: "sunny",  emoji: "☀️", name: "맑음" },
+  { key: "partly", emoji: "⛅", name: "구름 조금" },
+  { key: "cloudy", emoji: "☁️", name: "흐림" },
+  { key: "rain",   emoji: "🌧️", name: "비" },
+  { key: "snow",   emoji: "❄️", name: "눈" },
+  { key: "wind",   emoji: "🌬️", name: "바람" }
+];
+const NOTE_MAX = 20;
 const dayNames = "일월화수목금토";
 
 /* 오늘의 격언 31개 (날짜의 '일'에 맞춰 1일 = 1번 ... 31일 = 31번) */
@@ -481,7 +499,9 @@ function loginPrompt() {
 function buildForm(entryId, data) {
   const frag = document.createDocumentFragment();
   let mood = MOODS.some(m => m.key === data?.mood) ? data.mood : "";
-  const saved = { text: data?.text || "", mood };          // 마지막으로 저장된 모습
+  let weather = WEATHERS.some(w => w.key === data?.weather) ? data.weather : "";
+  const savedNote = typeof data?.weatherNote === "string" ? data.weatherNote : "";
+  const saved = { text: data?.text || "", mood, weather, note: savedNote };   // 마지막으로 저장된 모습
 
   const moods = document.createElement("div");
   moods.className = "moods";
@@ -504,6 +524,38 @@ function buildForm(entryId, data) {
     moods.append(b);
   });
 
+  const weathers = document.createElement("div");
+  weathers.className = "moods weathers";
+  weathers.setAttribute("role", "group");
+  weathers.setAttribute("aria-label", "날씨");
+  WEATHERS.forEach(w => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = w.emoji;
+    b.setAttribute("aria-label", `날씨: ${w.name}`);
+    b.title = w.name;
+    const paint = () => {
+      b.classList.toggle("on", weather === w.key);
+      b.setAttribute("aria-pressed", String(weather === w.key));
+    };
+    paint();
+    b.onclick = () => {
+      weather = (weather === w.key) ? "" : w.key;           // 하나만 고르고, 다시 누르면 취소
+      weathers.querySelectorAll("button").forEach(x => x._paint && x._paint());
+      err.textContent = "";
+    };
+    b._paint = paint;
+    weathers.append(b);
+  });
+
+  const note = document.createElement("input");
+  note.type = "text";
+  note.className = "weather-note";
+  note.maxLength = NOTE_MAX;
+  note.placeholder = `날씨 메모 (예: 영하 3도, ${NOTE_MAX}자까지)`;
+  note.setAttribute("aria-label", "날씨 메모");
+  note.value = savedNote;
+
   const ta = document.createElement("textarea");
   ta.maxLength = MAX_CHARS;
   ta.rows = 4;
@@ -520,7 +572,10 @@ function buildForm(entryId, data) {
   err.setAttribute("role", "alert");
 
   ta.oninput = () => { updateCount(); err.textContent = ""; };
-  dirtyChecks.push(() => ta.value !== saved.text || mood !== saved.mood);   // 고쳤는데 저장 안 했으면 true
+  note.oninput = () => { err.textContent = ""; };
+  dirtyChecks.push(() =>                                                     // 고쳤는데 저장 안 했으면 true
+    ta.value !== saved.text || mood !== saved.mood ||
+    weather !== saved.weather || note.value !== saved.note);
 
   const save = document.createElement("button");
   save.type = "button";
@@ -534,8 +589,8 @@ function buildForm(entryId, data) {
       err.textContent = `글은 ${MAX_CHARS}자까지만 쓸 수 있어요 (지금 ${ta.value.length}자)`;
       return;
     }
-    if (!text && !mood) {
-      err.textContent = "글을 쓰거나 기분 스티커를 하나 골라 주세요";
+    if (!text && !mood && !weather) {
+      err.textContent = "글을 쓰거나 기분이나 날씨를 하나 골라 주세요";
       return;
     }
     const u = user;
@@ -545,18 +600,24 @@ function buildForm(entryId, data) {
     save.classList.add("loading");
     save.textContent = "저장 중…";
     try {
+      const weatherNote = note.value.trim();
       await setDoc(doc(db, "users", u.uid, "entries", entryId), {
         date: entryId,
         text,
         mood,
+        weather,
+        weatherNote,
         updatedAt: serverTimestamp()
-      });
+      }, { merge: true });                                  // 나중에 붙일 사진 표시(hasPhoto)를 지우지 않도록 합친다
       ta.value = text;
+      note.value = weatherNote;
       updateCount();
       saved.text = text;                                   // 저장됐으니 이제 '고치지 않은' 상태
       saved.mood = mood;
+      saved.weather = weather;
+      saved.note = weatherNote;
       if (entryCache && entryCacheUid === u.uid) {          // 불러와 둔 검색용 일기도 같이 고친다
-        entryCache.set(entryId, { ...(entryCache.get(entryId) || {}), date: entryId, text, mood });
+        entryCache.set(entryId, { ...(entryCache.get(entryId) || {}), date: entryId, text, mood, weather, weatherNote });
       }
       showToast("저장했어요 ✅");
     } catch (e) {
@@ -571,7 +632,7 @@ function buildForm(entryId, data) {
     }
   };
 
-  frag.append(moods, ta, count, err, save);
+  frag.append(moods, weathers, note, ta, count, err, save);
   return frag;
 }
 
@@ -689,7 +750,8 @@ function fillWithMarks(el, text, re) {
 
 function resultItem(id, data, re) {
   const [y, m, d] = id.split("-").map(Number);
-  const emoji = (MOODS.find(x => x.key === data.mood) || {}).emoji || "";
+  const emoji = [(MOODS.find(x => x.key === data.mood) || {}).emoji, (WEATHERS.find(x => x.key === data.weather) || {}).emoji]
+    .filter(Boolean).join(" ");                              // 기분 · 날씨 아이콘
   const li = document.createElement("li");
   const btn = document.createElement("button");
   btn.type = "button";
