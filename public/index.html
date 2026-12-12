@@ -1265,7 +1265,16 @@ $("pdfMake").onclick = async () => {
       window.removeEventListener("afterprint", cleanup);
     };
     window.addEventListener("afterprint", cleanup);
+    let printStarted = false;                               // 인쇄 창이 실제로 열렸는지 알아본다
+    const onBefore = () => { printStarted = true; };
+    window.addEventListener("beforeprint", onBefore, { once: true });
     window.print();
+    setTimeout(() => {
+      window.removeEventListener("beforeprint", onBefore);
+      if (!printStarted) {
+        showToast("인쇄 창이 안 열렸다면 크롬·엣지·사파리로 열어 보세요. 앱 안 브라우저(Claude, 카카오톡 등)에서는 인쇄가 안 될 수 있어요", 9000);
+      }
+    }, 1500);
   } catch (e) {
     const code = e.code || e.message;
     err.textContent = `일기를 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요 (${code})`;
