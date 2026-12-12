@@ -161,6 +161,24 @@ textarea::placeholder{color:#8f8bb5}
 .save.loading::before{content:"";display:inline-block;width:14px;height:14px;margin-right:8px;vertical-align:-2px;border:2px solid rgba(255,255,255,.5);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* 사진 */
+.photo-box{margin:10px 0 0}
+.photo-msg{font-size:13px;color:var(--sub);margin-top:6px}
+.photo-msg:empty{display:none}
+.photo-preview{margin-top:10px}
+.photo-open{
+  display:block;width:100%;max-width:560px;padding:0;border:0;
+  background:none;border-radius:14px;overflow:hidden;cursor:zoom-in;
+}
+.photo-open:hover{background:none;border-color:transparent}
+.photo-open img{display:block;width:100%;height:auto;border-radius:14px}
+.photo-remove{margin-top:8px}
+.photo-modal-box{
+  display:flex;flex-direction:column;align-items:center;gap:12px;
+  max-width:min(96vw,1024px);max-height:94vh;
+}
+#photoBig{max-width:100%;max-height:82vh;object-fit:contain;border-radius:14px;background:#000}
+
 /* 일기 찾기 */
 #search{margin-bottom:18px}
 #searchForm{display:flex;gap:8px}
@@ -320,13 +338,21 @@ footer p{margin:0}
   </div>
 </div>
 
+<!-- 사진 크게 보기 창 -->
+<div id="photoModal" class="modal" hidden>
+  <div class="photo-modal-box" role="dialog" aria-modal="true" aria-label="사진 크게 보기">
+    <img id="photoBig" alt="그날의 사진">
+    <button type="button" id="photoModalClose">닫기</button>
+  </div>
+</div>
+
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut }
   from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc, getDocs, collection, serverTimestamp }
+import { getFirestore, doc, getDoc, setDoc, getDocs, collection, writeBatch, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -495,6 +521,86 @@ function loginPrompt() {
   return lockedBox("🔒", "로그인하면 일기를 쓸 수 있어요");
 }
 
+/* ---------- 사진 줄이기 ---------- */
+const PHOTO_MAX_FILE = 20 * 1024 * 1024;       // 고른 파일은 20MB까지
+const PHOTO_MAX_SIDE = 1024;                   // 긴 변은 1024px 이하로
+const PHOTO_MAX_CHARS = 600 * 1024;            // 줄인 사진 글자는 600KB 이하로 (규칙의 한도는 90만 자)
+
+function photoError(message) { const e = new Error(message); e.photo = true; return e; }
+
+/* 사진 파일을 열어서 그릴 수 있는 모습으로 만든다 (사진이 돌아가 있으면 바로잡아서) */
+async function decodeImage(file) {
+  try {
+    if (window.createImageBitmap) {
+      const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      return { src: bmp, w: bmp.width, h: bmp.height, close: () => bmp.close() };
+    }
+  } catch (e) { /* 아래 방법으로 다시 시도한다 */ }
+  const url = URL.createObjectURL(file);
+  try {
+    const el = new Image();
+    el.src = url;
+    await el.decode();
+    return { src: el, w: el.naturalWidth, h: el.naturalHeight, close() {} };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/* 사진을 긴 변 1024px 이하 JPEG로 줄이고, 600KB가 넘으면 더 줄여서 data URL(글자)로 만든다 */
+async function prepareImage(file) {
+  const looksLikeImage = file.type.startsWith("image/") || /\.(jpe?g|png|gif|webp|bmp|heic|heif|avif)$/i.test(file.name);
+  if (!looksLikeImage) throw photoError("사진 파일이 아니에요. JPG나 PNG 같은 사진을 골라 주세요");
+  if (file.size > PHOTO_MAX_FILE) {
+    throw photoError(`사진이 너무 커요. 20MB까지 넣을 수 있어요 (지금 ${(file.size / 1048576).toFixed(1)}MB)`);
+  }
+  let dec;
+  try { dec = await decodeImage(file); }
+  catch (e) { throw photoError("이 사진은 열 수 없어요. HEIC 같은 형식은 JPG나 PNG로 바꿔서 골라 주세요"); }
+  try {
+    let side = PHOTO_MAX_SIDE;
+    while (side >= 320) {
+      const scale = Math.min(1, side / Math.max(dec.w, dec.h));
+      const w = Math.max(1, Math.round(dec.w * scale));
+      const h = Math.max(1, Math.round(dec.h * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";                              // 투명한 부분은 흰색으로 (JPEG는 투명이 없다)
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(dec.src, 0, 0, w, h);
+      for (const quality of [0.85, 0.72, 0.6, 0.48]) {
+        const url = canvas.toDataURL("image/jpeg", quality);
+        if (!url.startsWith("data:image/jpeg;base64,")) throw photoError("이 브라우저에서는 사진을 줄일 수 없어요");
+        if (url.length <= PHOTO_MAX_CHARS) return url;
+      }
+      side = Math.round(side * 0.8);                       // 그래도 크면 사진 크기를 더 줄인다
+    }
+    throw photoError("사진을 충분히 줄이지 못했어요. 다른 사진을 골라 주세요");
+  } finally {
+    dec.close();
+  }
+}
+
+/* 사진 크게 보기 */
+const photoModal = $("photoModal");
+let photoOpener = null;
+function openPhotoModal(src, opener) {
+  photoOpener = opener;
+  $("photoBig").src = src;
+  photoModal.hidden = false;
+  $("photoModalClose").focus();
+}
+function closePhotoModal() {
+  photoModal.hidden = true;
+  $("photoBig").removeAttribute("src");
+  if (photoOpener) photoOpener.focus();
+}
+$("photoModalClose").onclick = closePhotoModal;
+photoModal.addEventListener("click", e => { if (e.target === photoModal) closePhotoModal(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !photoModal.hidden) closePhotoModal(); });
+
 /* 일기 쓰는 칸 (저장된 일기가 있으면 채워서) */
 function buildForm(entryId, data) {
   const frag = document.createDocumentFragment();
@@ -567,6 +673,72 @@ function buildForm(entryId, data) {
   const updateCount = () => { count.textContent = `${ta.value.length} / ${MAX_CHARS}`; };
   updateCount();
 
+  /* 사진 한 장: 고르면 미리 보기만 보이고, 저장을 눌러야 올라간다 */
+  let image = null;                                        // 지금 화면에 있는 사진 (data URL)
+  let savedImage = null;                                   // 마지막으로 저장된 사진
+  let photoLoading = data?.hasPhoto === true;              // 저장된 사진을 불러오는 중인지
+  let photoLoadFailed = false;
+  const photoChanged = () => (image || null) !== (savedImage || null);
+
+  const photoBox = document.createElement("div");
+  photoBox.className = "photo-box";
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.hidden = true;
+  const addBtn = document.createElement("button");
+  addBtn.type = "button";
+  addBtn.className = "photo-add";
+  const photoMsg = document.createElement("div");
+  photoMsg.className = "photo-msg";
+  const preview = document.createElement("div");
+  preview.className = "photo-preview";
+  const openBtn = document.createElement("button");
+  openBtn.type = "button";
+  openBtn.className = "photo-open";
+  openBtn.setAttribute("aria-label", "사진 크게 보기");
+  const img = document.createElement("img");
+  img.alt = "그날의 사진";
+  const removeBtn = document.createElement("button");
+  removeBtn.type = "button";
+  removeBtn.className = "photo-remove";
+  removeBtn.textContent = "사진 빼기";
+  openBtn.append(img);
+  preview.append(openBtn, removeBtn);
+  photoBox.append(addBtn, fileInput, photoMsg, preview);
+
+  const paintPhoto = () => {
+    preview.hidden = !image;
+    if (image) img.src = image; else img.removeAttribute("src");
+    addBtn.textContent = image ? "📷 사진 바꾸기" : "📷 사진 넣기";
+    photoMsg.textContent = photoLoading ? "사진을 불러오는 중…"
+      : photoLoadFailed ? "사진을 불러오지 못했어요. 새로고침해 주세요"
+      : photoChanged() ? (image ? "미리 보기예요. 저장을 눌러야 올라가요" : "사진을 뺐어요. 저장을 눌러야 반영돼요")
+      : "";
+  };
+  paintPhoto();
+  addBtn.disabled = photoLoading;
+
+  addBtn.onclick = () => fileInput.click();
+  fileInput.onchange = async () => {
+    const file = fileInput.files[0];
+    fileInput.value = "";                                  // 같은 사진을 다시 골라도 반응하도록
+    if (!file) return;
+    err.textContent = "";
+    addBtn.disabled = true;
+    photoMsg.textContent = "사진을 줄이는 중…";
+    try {
+      image = await prepareImage(file);
+    } catch (e) {
+      showToast(e.photo ? e.message : `사진을 처리하지 못했어요 (${e.message})`, 5000);
+    } finally {
+      addBtn.disabled = false;
+      paintPhoto();
+    }
+  };
+  removeBtn.onclick = () => { image = null; err.textContent = ""; paintPhoto(); };
+  openBtn.onclick = () => { if (image) openPhotoModal(image, openBtn); };
+
   const err = document.createElement("div");
   err.className = "error";
   err.setAttribute("role", "alert");
@@ -575,7 +747,7 @@ function buildForm(entryId, data) {
   note.oninput = () => { err.textContent = ""; };
   dirtyChecks.push(() =>                                                     // 고쳤는데 저장 안 했으면 true
     ta.value !== saved.text || mood !== saved.mood ||
-    weather !== saved.weather || note.value !== saved.note);
+    weather !== saved.weather || note.value !== saved.note || photoChanged());
 
   const save = document.createElement("button");
   save.type = "button";
@@ -584,13 +756,14 @@ function buildForm(entryId, data) {
 
   save.onclick = async () => {
     err.textContent = "";
+    if (photoLoading || photoLoadFailed) return;           // 저장된 사진을 아직 못 불러왔으면 저장하지 않는다
     const text = ta.value.trim();
     if (ta.value.length > MAX_CHARS) {
       err.textContent = `글은 ${MAX_CHARS}자까지만 쓸 수 있어요 (지금 ${ta.value.length}자)`;
       return;
     }
-    if (!text && !mood && !weather) {
-      err.textContent = "글을 쓰거나 기분이나 날씨를 하나 골라 주세요";
+    if (!text && !mood && !weather && !image) {
+      err.textContent = "글을 쓰거나 기분·날씨·사진 중 하나를 넣어 주세요";
       return;
     }
     const u = user;
@@ -601,14 +774,25 @@ function buildForm(entryId, data) {
     save.textContent = "저장 중…";
     try {
       const weatherNote = note.value.trim();
-      await setDoc(doc(db, "users", u.uid, "entries", entryId), {
+      const changed = photoChanged();
+      const batch = writeBatch(db);                          // 일기와 사진을 한 번에: 둘 다 되거나 둘 다 안 된다
+      batch.set(doc(db, "users", u.uid, "entries", entryId), {
         date: entryId,
         text,
         mood,
         weather,
         weatherNote,
+        hasPhoto: !!image,
         updatedAt: serverTimestamp()
-      }, { merge: true });                                  // 나중에 붙일 사진 표시(hasPhoto)를 지우지 않도록 합친다
+      }, { merge: true });
+      if (changed) {
+        const photoRef = doc(db, "users", u.uid, "photos", entryId);
+        if (image) batch.set(photoRef, { date: entryId, image, updatedAt: serverTimestamp() });
+        else batch.delete(photoRef);                         // '사진 빼기' 후 저장하면 사진 문서도 지운다
+      }
+      await batch.commit();
+      savedImage = image;
+      paintPhoto();
       ta.value = text;
       note.value = weatherNote;
       updateCount();
@@ -617,7 +801,7 @@ function buildForm(entryId, data) {
       saved.weather = weather;
       saved.note = weatherNote;
       if (entryCache && entryCacheUid === u.uid) {          // 불러와 둔 검색용 일기도 같이 고친다
-        entryCache.set(entryId, { ...(entryCache.get(entryId) || {}), date: entryId, text, mood, weather, weatherNote });
+        entryCache.set(entryId, { ...(entryCache.get(entryId) || {}), date: entryId, text, mood, weather, weatherNote, hasPhoto: !!image });
       }
       showToast("저장했어요 ✅");
     } catch (e) {
@@ -632,7 +816,27 @@ function buildForm(entryId, data) {
     }
   };
 
-  frag.append(moods, weathers, note, ta, count, err, save);
+  frag.append(moods, weathers, note, ta, count, photoBox, err, save);
+
+  /* 저장된 사진이 있으면 불러온다 (그동안 저장은 막아 둔다) */
+  if (photoLoading) {
+    save.disabled = true;
+    getDoc(doc(db, "users", user.uid, "photos", entryId))
+      .then(snap => {
+        const url = snap.exists() ? snap.data().image : null;
+        if (typeof url === "string" && url.startsWith("data:image/")) { image = url; savedImage = url; }
+      })
+      .catch(e => {
+        photoLoadFailed = true;
+        showToast(`사진을 불러오지 못했어요 (${e.code || e.message})`, 5000);
+      })
+      .finally(() => {
+        photoLoading = false;
+        addBtn.disabled = photoLoadFailed;
+        save.disabled = photoLoadFailed;
+        paintPhoto();
+      });
+  }
   return frag;
 }
 
